@@ -68,8 +68,8 @@ forward to `reqwest`.
 - `rustls-tls-webpki-roots` / `rustls-tls-native-roots`: `rustls` with the webpki or
   native root certificates. Disable default features when using these.
 - `self-signed-tokens`: sign meeting tokens locally with `CreateMeetingToken::self_sign`
-  instead of requesting them from `Daily`. Uses `jsonwebtoken` with the `aws-lc-rs`
-  crypto backend.
+  instead of requesting them from `Daily`. Signs with the pure-Rust `hmac` and `sha2`
+  crates.
 
 
 
