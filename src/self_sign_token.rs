@@ -1,4 +1,7 @@
-use jsonwebtoken::{encode, EncodingKey, Header};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 
 use crate::configuration::{DailyLang, RecordingType};
 use crate::meeting_token::CreateMeetingToken;
@@ -12,18 +15,25 @@ struct SelfSigningTokenPayload<'a> {
     rest: MeetingTokenRenamed<'a>,
 }
 
+// `Daily` verifies self-signed tokens as HS256 JWTs. That one algorithm is a few lines over an
+// HMAC, where a general JWT library brings a full cryptography backend with it.
+const HEADER: &str = r#"{"typ":"JWT","alg":"HS256"}"#;
+
 pub fn self_sign_token(config: CreateMeetingToken, domain_id: &str, secret_key: &str) -> String {
     let payload = SelfSigningTokenPayload {
         d: domain_id,
         rest: config.into(),
     };
-    let token = encode(
-        &Header::default(),
-        &payload,
-        &EncodingKey::from_secret(secret_key.as_ref()),
-    )
-    // TOOD: Should safe, unless weird secret / domain inputs from user? Worth validation?
-    .expect("Could not construct token");
+    let payload = serde_json::to_vec(&payload).expect("token payload serializes to JSON");
+    let mut token = URL_SAFE_NO_PAD.encode(HEADER);
+    token.push('.');
+    URL_SAFE_NO_PAD.encode_string(payload, &mut token);
+
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret_key.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(token.as_bytes());
+    token.push('.');
+    URL_SAFE_NO_PAD.encode_string(mac.finalize().into_bytes(), &mut token);
     token
 }
 
@@ -101,7 +111,8 @@ impl<'a> From<CreateMeetingToken<'a>> for MeetingTokenRenamed<'a> {
 
 #[cfg(test)]
 mod tests {
-    use jsonwebtoken::{decode, DecodingKey, Validation};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
     use serde_json::json;
 
     use crate::meeting_token::{
@@ -110,11 +121,28 @@ mod tests {
 
     fn payload(builder: &CreateMeetingToken) -> serde_json::Value {
         let token = builder.self_sign("domain-id", "secret");
-        let mut validation = Validation::default();
-        validation.required_spec_claims.clear();
-        decode(&token, &DecodingKey::from_secret(b"secret"), &validation)
-            .unwrap()
-            .claims
+        let payload = token.split('.').nth(1).unwrap();
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+    }
+
+    // The expected token is what `jsonwebtoken` 11.1 produced for the same input, so a token
+    // signed here is one `Daily` already accepts.
+    #[test]
+    fn signs_the_same_token_as_jsonwebtoken() {
+        let token = CreateMeetingToken::new()
+            .is_owner(true)
+            .start_audio_off(false)
+            .exp(1_900_000_000)
+            .user_id("u_1")
+            .user_name("Zoë \"Q\" <x>")
+            .room_name("room-1")
+            .self_sign("domain-id", "secret");
+        assert_eq!(
+            token,
+            "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.\
+             eyJkIjoiZG9tYWluLWlkIiwiciI6InJvb20tMSIsImV4cCI6MTkwMDAwMDAwMCwibyI6dHJ1ZSwidSI6Ilpvw6sgXCJRXCIgPHg-IiwidWQiOiJ1XzEiLCJhbyI6ZmFsc2V9.\
+             E175_Ag4D5phoUiwBwLBPjspe9ENpvN-43mb1VPyP1I"
+        );
     }
 
     #[test]
