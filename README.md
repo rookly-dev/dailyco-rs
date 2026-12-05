@@ -54,7 +54,7 @@ async fn main() -> dailyco::Result<()> {
 
 ```toml
 [dependencies]
-dailyco = "0.8"
+dailyco = "0.9"
 ```
 
 Requires Rust 1.88 or newer.
@@ -64,9 +64,11 @@ Requires Rust 1.88 or newer.
 The `dailyco` client is a thin wrapper around a `reqwest::Client`, so the TLS features
 forward to `reqwest`.
 
-- `default`: `reqwest`'s default TLS.
-- `rustls-tls-webpki-roots` / `rustls-tls-native-roots`: `rustls` with the webpki or
-  native root certificates. Disable default features when using these.
+- `default`: `reqwest`'s default TLS, which is `rustls` with the AWS-LC crypto provider.
+- `rustls`, `rustls-no-provider`, `native-tls`: the matching `reqwest` backend. Disable
+  default features when using these. With `rustls-no-provider` nothing builds AWS-LC, and
+  the application must install a `rustls` crypto provider, such as `ring`, before creating
+  a `Client`; `reqwest` panics otherwise.
 - `self-signed-tokens`: sign meeting tokens locally with `CreateMeetingToken::self_sign`
   instead of requesting them from `Daily`. Signs with the pure-Rust `hmac` and `sha2`
   crates.
